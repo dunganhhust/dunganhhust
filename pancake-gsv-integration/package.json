@@ -1,0 +1,23 @@
+{
+  "name": "pancake-gsv-integration",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Dong bo kho / nhom san pham / don vi tinh / san pham giua Pancake POS va he thong quan ly kho GSV (gsvdtech)",
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "list:gsv": "tsx src/index.ts list:gsv",
+    "list:pancake": "tsx src/index.ts list:pancake",
+    "diff": "tsx src/index.ts diff",
+    "sync:products": "tsx src/index.ts sync:products"
+  },
+  "dependencies": {
+    "axios": "^1.7.7",
+    "dotenv": "^16.4.5"
+  },
+  "devDependencies": {
+    "@types/node": "^22.7.5",
+    "tsx": "^4.19.1",
+    "typescript": "^5.6.3"
+  }
+}
