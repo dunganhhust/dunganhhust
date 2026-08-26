@@ -1,0 +1,10 @@
+{
+  "_comment": "Copy file nay thanh mapping.json va dien id that. Day la du lieu chu (master data) can nguoi phu trach thiet lap 1 lan, khong tu dong doan de tranh gop nham chi nhanh/danh muc.",
+  "stores": {
+    "108": "PANCAKE_WAREHOUSE_ID_CHO_GSV_STORE_108",
+    "109": "PANCAKE_WAREHOUSE_ID_CHO_GSV_STORE_109"
+  },
+  "categories": {
+    "302": 0
+  }
+}
