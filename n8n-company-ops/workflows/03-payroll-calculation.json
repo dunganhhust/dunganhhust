@@ -1,0 +1,434 @@
+{
+  "name": "03 - Payroll Calculation",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "run-payroll",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "cb7be8a4-583c-4e1e-aff3-bba652424c80",
+      "name": "Webhook - Run Payroll",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const input = $input.first().json;\nconst body = input.body ?? input;\n\nconst periodMonth = Number(body.period_month);\nconst periodYear = Number(body.period_year);\nconst errors = [];\nif (!(periodMonth >= 1 && periodMonth <= 12)) errors.push('period_month must be between 1 and 12');\nif (!(periodYear >= 2000)) errors.push('period_year is required');\n\nreturn [{\n  json: {\n    valid: errors.length === 0,\n    error: errors.join('; '),\n    period_month: periodMonth,\n    period_year: periodYear,\n  },\n}];"
+      },
+      "id": "ab7b88bc-d8ee-48b6-b1f9-4fede5b6fe43",
+      "name": "Validate Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "220711df-9de4-4863-ab3a-6664dad2f92f",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1a92eb7b-cf65-4dfd-8668-a2bb19b25c87",
+      "name": "Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { success: false, error: $json.error } }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "8c04f234-ce88-416b-8544-c8058842db64",
+      "name": "Respond Invalid Input",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT $1::int AS period_month, $2::int AS period_year,\n       p.standard_working_days, p.standard_working_hours\nFROM (SELECT 1) dummy\nLEFT JOIN payroll_periods p ON p.period_month = $1 AND p.period_year = $2;",
+        "options": {
+          "queryReplacement": "={{ [$json.period_month, $json.period_year] }}"
+        }
+      },
+      "id": "e84d35ff-3d66-4983-978b-a46da1666eb0",
+      "name": "Get Period",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        660,
+        -100
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "1",
+          "name": "Postgres - Company Ops"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "5372f249-381f-42ae-8c63-31a90c8f3c0d",
+              "leftValue": "={{ $json.standard_working_days }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "733887cf-1b45-40df-9896-f91fa5c4272f",
+      "name": "Period Exists?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { success: false, error: 'Chưa import chấm công cho kỳ ' + $json.period_month + '/' + $json.period_year } }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "548c4f73-710c-4bfa-a3ca-c78c83c7eaa1",
+      "name": "Respond Missing Period",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1100,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO payroll_runs (period_month, period_year)\nVALUES ($1, $2)\nON CONFLICT (period_month, period_year) DO UPDATE SET run_date = now()\nRETURNING id AS payroll_run_id, $1::int AS period_month, $2::int AS period_year,\n          $3::numeric AS standard_working_days, $4::numeric AS standard_working_hours;",
+        "options": {
+          "queryReplacement": "={{ [$json.period_month, $json.period_year, $json.standard_working_days, $json.standard_working_hours] }}"
+        }
+      },
+      "id": "3816b368-4ecf-4a12-ab20-7e07c945f787",
+      "name": "Ensure Payroll Run",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1100,
+        -180
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "1",
+          "name": "Postgres - Company Ops"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT e.id AS employee_id, e.full_name, e.email, e.monthly_salary,\n       ma.actual_working_days, ma.overtime_hours,\n       $3::int AS payroll_run_id, $1::int AS period_month, $2::int AS period_year,\n       $4::numeric AS standard_working_days, $5::numeric AS standard_working_hours\nFROM employees e\nLEFT JOIN monthly_attendance ma\n  ON ma.employee_id = e.id AND ma.period_month = $1 AND ma.period_year = $2\nWHERE e.status = 'active';",
+        "options": {
+          "queryReplacement": "={{ [$json.period_month, $json.period_year, $json.payroll_run_id, $json.standard_working_days, $json.standard_working_hours] }}"
+        }
+      },
+      "id": "9a5f5193-f9fc-482a-916c-d3830b59cef5",
+      "name": "Get Employees & Attendance",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1320,
+        -180
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "1",
+          "name": "Postgres - Company Ops"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const INSURANCE_RATE = 0.105; // BHXH/BHYT/BHTN phía người lao động - chỉnh theo quy định hiện hành\nconst TAX_RATE = 0.0;         // thuế TNCN đơn giản hoá - đặt % cố định nếu công ty áp dụng\n\nconst inputs = $input.all();\nconst missing = [];\nconst results = [];\n\nfor (const item of inputs) {\n  const j = item.json;\n  if (j.actual_working_days === null || j.actual_working_days === undefined) {\n    missing.push(j.email);\n    continue;\n  }\n  const stdDays = Number(j.standard_working_days);\n  const stdHours = Number(j.standard_working_hours);\n  const salary = Number(j.monthly_salary);\n  const actualDays = Number(j.actual_working_days);\n  const otHours = Number(j.overtime_hours ?? 0);\n\n  const baseComponent = (salary / stdDays) * actualDays;\n  const overtimeComponent = (salary / stdHours) * otHours * 1.5;\n  const gross = baseComponent + overtimeComponent;\n  const insurance = gross * INSURANCE_RATE;\n  const tax = gross * TAX_RATE;\n  const net = gross - insurance - tax;\n\n  results.push({\n    employee_id: j.employee_id,\n    full_name: j.full_name,\n    email: j.email,\n    payroll_run_id: j.payroll_run_id,\n    period_month: j.period_month,\n    period_year: j.period_year,\n    actual_working_days: actualDays,\n    overtime_hours: otHours,\n    base_component: Math.round(baseComponent),\n    overtime_component: Math.round(overtimeComponent),\n    gross_salary: Math.round(gross),\n    insurance_deduction: Math.round(insurance),\n    tax_deduction: Math.round(tax),\n    net_salary: Math.round(net),\n  });\n}\n\nconst totalGross = results.reduce((s, r) => s + r.gross_salary, 0);\nconst totalNet = results.reduce((s, r) => s + r.net_salary, 0);\n\nreturn results.map((r) => ({\n  json: {\n    ...r,\n    _employee_count: results.length,\n    _total_gross: totalGross,\n    _total_net: totalNet,\n    _missing_employees: missing,\n  },\n}));"
+      },
+      "id": "e4fafe18-4987-48f5-bbb0-e079d184b275",
+      "name": "Calculate Payroll",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        -180
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO payroll_items (payroll_run_id, employee_id, actual_working_days, overtime_hours, base_component, overtime_component, gross_salary, insurance_deduction, tax_deduction, net_salary)\nVALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)\nON CONFLICT (payroll_run_id, employee_id) DO UPDATE SET\n  actual_working_days = EXCLUDED.actual_working_days,\n  overtime_hours = EXCLUDED.overtime_hours,\n  base_component = EXCLUDED.base_component,\n  overtime_component = EXCLUDED.overtime_component,\n  gross_salary = EXCLUDED.gross_salary,\n  insurance_deduction = EXCLUDED.insurance_deduction,\n  tax_deduction = EXCLUDED.tax_deduction,\n  net_salary = EXCLUDED.net_salary\nRETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [$json.payroll_run_id, $json.employee_id, $json.actual_working_days, $json.overtime_hours, $json.base_component, $json.overtime_component, $json.gross_salary, $json.insurance_deduction, $json.tax_deduction, $json.net_salary] }}"
+        }
+      },
+      "id": "cb969b31-65d4-404f-a34c-31ea2ba4bcde",
+      "name": "Insert Payroll Item",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1760,
+        -260
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "1",
+          "name": "Postgres - Company Ops"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const inputs = $input.all();\nif (inputs.length === 0) {\n  return [{\n    json: {\n      success: true,\n      employee_count: 0,\n      total_gross_salary: 0,\n      total_net_salary: 0,\n      missing_employees: [],\n      message: 'Không có nhân viên nào có dữ liệu chấm công cho kỳ này.',\n    },\n  }];\n}\nconst first = inputs[0].json;\nreturn [{\n  json: {\n    success: true,\n    period_month: first.period_month,\n    period_year: first.period_year,\n    employee_count: first._employee_count,\n    total_gross_salary: first._total_gross,\n    total_net_salary: first._total_net,\n    missing_employees: first._missing_employees,\n  },\n}];"
+      },
+      "id": "f6e20da6-ef61-444c-87dc-8aca8736eb04",
+      "name": "Build Summary",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $env.TELEGRAM_MANAGER_CHAT_ID }}",
+        "text": "={{ '📊 Payroll đã tính xong kỳ ' + $json.period_month + '/' + $json.period_year + '\\n👥 Nhân viên: ' + $json.employee_count + '\\n💰 Tổng gross: ' + $json.total_gross_salary.toLocaleString('vi-VN') + ' đ' + '\\n💵 Tổng net: ' + $json.total_net_salary.toLocaleString('vi-VN') + ' đ' + ($json.missing_employees.length > 0 ? ('\\n⚠️ Thiếu chấm công: ' + $json.missing_employees.join(', ')) : '') }}",
+        "additionalFields": {
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "8b6ac56f-73db-4511-bc16-fabccd668607",
+      "name": "Send Payroll Summary",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1980,
+        -100
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "2",
+          "name": "Telegram - Company Ops Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "e2bd49e6-fd48-43e4-8cbc-a69aa8e45851",
+      "name": "Respond Success",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        2200,
+        -100
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook - Run Payroll": {
+      "main": [
+        [
+          {
+            "node": "Validate Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Input": {
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid?": {
+      "main": [
+        [
+          {
+            "node": "Get Period",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Invalid Input",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Period": {
+      "main": [
+        [
+          {
+            "node": "Period Exists?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Period Exists?": {
+      "main": [
+        [
+          {
+            "node": "Ensure Payroll Run",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Missing Period",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Ensure Payroll Run": {
+      "main": [
+        [
+          {
+            "node": "Get Employees & Attendance",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Employees & Attendance": {
+      "main": [
+        [
+          {
+            "node": "Calculate Payroll",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calculate Payroll": {
+      "main": [
+        [
+          {
+            "node": "Insert Payroll Item",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Build Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Summary": {
+      "main": [
+        [
+          {
+            "node": "Send Payroll Summary",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Payroll Summary": {
+      "main": [
+        [
+          {
+            "node": "Respond Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [],
+  "meta": {
+    "instanceId": "company-ops"
+  }
+}

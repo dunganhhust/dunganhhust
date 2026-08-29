@@ -1,0 +1,379 @@
+{
+  "name": "02 - Monthly Attendance Import",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "attendance-import",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "a0817070-2a7b-4707-a5d5-6030e24d279a",
+      "name": "Webhook - Attendance Import",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const input = $input.first().json;\nconst body = input.body ?? input;\n\nconst errors = [];\nconst periodMonth = Number(body.period_month);\nconst periodYear = Number(body.period_year);\nconst stdDays = Number(body.standard_working_days);\nconst stdHours = Number(body.standard_working_hours);\n\nif (!(periodMonth >= 1 && periodMonth <= 12)) errors.push('period_month must be between 1 and 12');\nif (!(periodYear >= 2000)) errors.push('period_year is required');\nif (!(stdDays > 0)) errors.push('standard_working_days must be > 0');\nif (!(stdHours > 0)) errors.push('standard_working_hours must be > 0');\nif (!Array.isArray(body.records) || body.records.length === 0) errors.push('records must be a non-empty array');\n\nif (errors.length > 0) {\n  return [{ json: { valid: false, error: errors.join('; ') } }];\n}\n\nreturn body.records.map((r) => ({\n  json: {\n    valid: true,\n    period_month: periodMonth,\n    period_year: periodYear,\n    standard_working_days: stdDays,\n    standard_working_hours: stdHours,\n    employee_email: r.employee_email,\n    actual_working_days: Number(r.actual_working_days),\n    overtime_hours: Number(r.overtime_hours ?? 0),\n  },\n}));"
+      },
+      "id": "37722947-3088-43f6-b177-a40bcc69ed24",
+      "name": "Validate & Expand Records",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "12430b69-7f3d-46dd-8ff5-d8be45311a54",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "4f07a452-c726-486f-987d-115b764ed5f9",
+      "name": "Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { success: false, error: $json.error } }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "45decc5f-e3fd-4d73-b59b-6d75fab20bd5",
+      "name": "Respond Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO payroll_periods (period_month, period_year, standard_working_days, standard_working_hours)\nVALUES ($1, $2, $3, $4)\nON CONFLICT (period_month, period_year) DO UPDATE SET\n  standard_working_days = EXCLUDED.standard_working_days,\n  standard_working_hours = EXCLUDED.standard_working_hours\nRETURNING period_month, period_year, $5::text AS employee_email, $6::numeric AS actual_working_days, $7::numeric AS overtime_hours;",
+        "options": {
+          "queryReplacement": "={{ [$json.period_month, $json.period_year, $json.standard_working_days, $json.standard_working_hours, $json.employee_email, $json.actual_working_days, $json.overtime_hours] }}"
+        }
+      },
+      "id": "0bd5f939-d644-4b41-af5a-4dc424bbd82d",
+      "name": "Upsert Period",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        660,
+        -100
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "1",
+          "name": "Postgres - Company Ops"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT $1::text AS employee_email, e.id AS employee_id,\n       $2::int AS period_month, $3::int AS period_year,\n       $4::numeric AS actual_working_days, $5::numeric AS overtime_hours\nFROM (SELECT 1) dummy\nLEFT JOIN employees e ON e.email = $1 AND e.status = 'active';",
+        "options": {
+          "queryReplacement": "={{ [$json.employee_email, $json.period_month, $json.period_year, $json.actual_working_days, $json.overtime_hours] }}"
+        }
+      },
+      "id": "bd8af83b-3c87-4db0-b8d4-94044dc768ea",
+      "name": "Lookup Employee",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        880,
+        -100
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "1",
+          "name": "Postgres - Company Ops"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "4e8b72f7-2421-4471-bade-dad8fb6fc9d9",
+              "leftValue": "={{ $json.employee_id }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "53d3fbfa-aa0f-483e-b81b-14fbdf03f7c9",
+      "name": "Found?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO monthly_attendance (employee_id, period_month, period_year, actual_working_days, overtime_hours)\nVALUES ($1, $2, $3, $4, $5)\nON CONFLICT (employee_id, period_month, period_year) DO UPDATE SET\n  actual_working_days = EXCLUDED.actual_working_days,\n  overtime_hours = EXCLUDED.overtime_hours,\n  submitted_at = now()\nRETURNING employee_id, $6::text AS employee_email, true AS found;",
+        "options": {
+          "queryReplacement": "={{ [$json.employee_id, $json.period_month, $json.period_year, $json.actual_working_days, $json.overtime_hours, $json.employee_email] }}"
+        }
+      },
+      "id": "45e55cd4-d4d8-45c6-8ca3-365d3eb34a13",
+      "name": "Upsert Attendance",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1320,
+        -180
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "1",
+          "name": "Postgres - Company Ops"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return [{ json: { employee_email: $json.employee_email, found: false } }];"
+      },
+      "id": "de3aa2a6-3897-4b3a-b7c6-7f796d0523b9",
+      "name": "Mark Not Found",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "append",
+        "numberInputs": 2,
+        "options": {}
+      },
+      "id": "76940b02-161e-4c38-aca5-6dc5e16c88c0",
+      "name": "Combine Results",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        1540,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const all = $input.all();\nconst found = all.filter((i) => i.json.found === true);\nconst notFound = all.filter((i) => i.json.found === false).map((i) => i.json.employee_email);\nreturn [{\n  json: {\n    success: true,\n    imported: found.length,\n    not_found: notFound,\n  },\n}];"
+      },
+      "id": "afd306f9-487e-4e77-b6f1-374d9c859790",
+      "name": "Summarize",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $json }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "9a194b17-d058-4812-8d76-7c1452a22c58",
+      "name": "Respond Success",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1980,
+        -100
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook - Attendance Import": {
+      "main": [
+        [
+          {
+            "node": "Validate & Expand Records",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate & Expand Records": {
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid?": {
+      "main": [
+        [
+          {
+            "node": "Upsert Period",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert Period": {
+      "main": [
+        [
+          {
+            "node": "Lookup Employee",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lookup Employee": {
+      "main": [
+        [
+          {
+            "node": "Found?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Found?": {
+      "main": [
+        [
+          {
+            "node": "Upsert Attendance",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Mark Not Found",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert Attendance": {
+      "main": [
+        [
+          {
+            "node": "Combine Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark Not Found": {
+      "main": [
+        [
+          {
+            "node": "Combine Results",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Combine Results": {
+      "main": [
+        [
+          {
+            "node": "Summarize",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Summarize": {
+      "main": [
+        [
+          {
+            "node": "Respond Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [],
+  "meta": {
+    "instanceId": "company-ops"
+  }
+}

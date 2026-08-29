@@ -1,0 +1,185 @@
+{
+  "name": "01 - Employee Master Data",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "employee-upsert",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "27227a4e-f214-4442-9856-06f80b2270cc",
+      "name": "Webhook - Employee Upsert",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const input = $input.first().json;\nconst body = input.body ?? input;\n\nconst errors = [];\nconst emailOk = typeof body.email === 'string' && /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(body.email);\nif (!body.full_name) errors.push('full_name is required');\nif (!emailOk) errors.push('valid email is required');\nif (body.monthly_salary === undefined || body.monthly_salary === null || Number(body.monthly_salary) <= 0) {\n  errors.push('monthly_salary must be a positive number');\n}\nif (!body.start_date) errors.push('start_date is required');\n\nreturn [{\n  json: {\n    valid: errors.length === 0,\n    error: errors.join('; '),\n    full_name: body.full_name ?? null,\n    email: body.email ?? null,\n    phone: body.phone ?? null,\n    department: body.department ?? null,\n    position: body.position ?? null,\n    monthly_salary: body.monthly_salary !== undefined ? Number(body.monthly_salary) : null,\n    start_date: body.start_date ?? null,\n    status: body.status ?? 'active',\n  },\n}];"
+      },
+      "id": "b94a0010-90af-48dc-bdf0-d9d0703e84ca",
+      "name": "Validate Employee",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "250c7a43-27ed-40d3-85f9-b330a4ef8feb",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c863f868-547a-43d3-86a5-06e441f27c68",
+      "name": "Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO employees (full_name, email, phone, department, position, monthly_salary, start_date, status)\nVALUES ($1, $2, $3, $4, $5, $6, $7, $8)\nON CONFLICT (email) DO UPDATE SET\n  full_name = EXCLUDED.full_name,\n  phone = EXCLUDED.phone,\n  department = EXCLUDED.department,\n  position = EXCLUDED.position,\n  monthly_salary = EXCLUDED.monthly_salary,\n  start_date = EXCLUDED.start_date,\n  status = EXCLUDED.status,\n  updated_at = now()\nRETURNING id, full_name, email, monthly_salary, status;",
+        "options": {
+          "queryReplacement": "={{ [$json.full_name, $json.email, $json.phone, $json.department, $json.position, $json.monthly_salary, $json.start_date, $json.status] }}"
+        }
+      },
+      "id": "04d4a6b7-0871-4a0e-8128-3d428aaeb014",
+      "name": "Upsert Employee",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        660,
+        -80
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "1",
+          "name": "Postgres - Company Ops"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { success: true, employee: $json } }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "70bd5f37-95d1-4c8e-87e5-5773e7637945",
+      "name": "Respond Success",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        -80
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { success: false, error: $json.error } }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "623bdd64-b559-45c9-a14b-9b887d5d2d9f",
+      "name": "Respond Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        120
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook - Employee Upsert": {
+      "main": [
+        [
+          {
+            "node": "Validate Employee",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Employee": {
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid?": {
+      "main": [
+        [
+          {
+            "node": "Upsert Employee",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert Employee": {
+      "main": [
+        [
+          {
+            "node": "Respond Success",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [],
+  "meta": {
+    "instanceId": "company-ops"
+  }
+}

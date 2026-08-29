@@ -1,0 +1,268 @@
+{
+  "name": "04 - Accounting Transactions",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "accounting-transaction",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "364f36a6-04f1-452d-9bf6-45e525905458",
+      "name": "Webhook - Accounting Transaction",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const input = $input.first().json;\nconst body = input.body ?? input;\n\nconst errors = [];\nif (!['income', 'expense'].includes(body.type)) errors.push(\"type must be 'income' or 'expense'\");\nif (!body.category) errors.push('category is required');\nif (body.amount === undefined || body.amount === null || Number(body.amount) <= 0) errors.push('amount must be a positive number');\nif (!body.transaction_date) errors.push('transaction_date is required');\n\nreturn [{\n  json: {\n    valid: errors.length === 0,\n    error: errors.join('; '),\n    type: body.type ?? null,\n    category: body.category ?? null,\n    amount: body.amount !== undefined ? Number(body.amount) : null,\n    currency: body.currency ?? 'VND',\n    description: body.description ?? null,\n    transaction_date: body.transaction_date ?? null,\n    attachment_url: body.attachment_url ?? null,\n    created_by: body.created_by ?? null,\n  },\n}];"
+      },
+      "id": "87b97f3a-a5cf-4aaa-b94a-2e299cd63089",
+      "name": "Validate Transaction",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "23e305a5-649f-4d6f-8977-6c4c9eb4880c",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "0d4610d0-33d4-47fa-b07d-20774be2ceda",
+      "name": "Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { success: false, error: $json.error } }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "4c1a66bf-1b31-45cf-8805-bcb11275d8cf",
+      "name": "Respond Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO accounting_transactions (type, category, amount, currency, description, transaction_date, attachment_url, created_by)\nVALUES ($1, $2, $3, $4, $5, $6, $7, $8)\nRETURNING id, type, category, amount, transaction_date;",
+        "options": {
+          "queryReplacement": "={{ [$json.type, $json.category, $json.amount, $json.currency, $json.description, $json.transaction_date, $json.attachment_url, $json.created_by] }}"
+        }
+      },
+      "id": "959aa487-4374-4e81-8beb-b646d89c1fd8",
+      "name": "Insert Transaction",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        660,
+        -100
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "1",
+          "name": "Postgres - Company Ops"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { success: true, transaction: $json } }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "26fb2c56-2c86-4368-a216-3f56e7eccf2b",
+      "name": "Respond Success",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        -180
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose"
+          },
+          "conditions": [
+            {
+              "id": "ecbd0a8e-aad9-4da3-8558-1c2cad8b8bb9",
+              "leftValue": "={{ $json.type }}",
+              "rightValue": "expense",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "4caabf27-a03d-447c-b985-ab765b5912ca",
+              "leftValue": "={{ $json.amount }}",
+              "rightValue": 5000000,
+              "operator": {
+                "type": "number",
+                "operation": "gt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "7e6377e9-2a73-4e34-b5ab-14c1e304955b",
+      "name": "Large Expense?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        -20
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $env.TELEGRAM_MANAGER_CHAT_ID }}",
+        "text": "={{ '⚠️ Chi phí lớn vừa ghi nhận\\n📂 Danh mục: ' + $json.category + '\\n💸 Số tiền: ' + Number($json.amount).toLocaleString('vi-VN') + ' đ' + '\\n📅 Ngày: ' + $json.transaction_date }}",
+        "additionalFields": {
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "6cee83d8-ce34-4391-94d0-13c6d29acdac",
+      "name": "Alert Large Expense",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1100,
+        60
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "2",
+          "name": "Telegram - Company Ops Bot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook - Accounting Transaction": {
+      "main": [
+        [
+          {
+            "node": "Validate Transaction",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate Transaction": {
+      "main": [
+        [
+          {
+            "node": "Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid?": {
+      "main": [
+        [
+          {
+            "node": "Insert Transaction",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Insert Transaction": {
+      "main": [
+        [
+          {
+            "node": "Respond Success",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Large Expense?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Large Expense?": {
+      "main": [
+        [
+          {
+            "node": "Alert Large Expense",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [],
+  "meta": {
+    "instanceId": "company-ops"
+  }
+}

@@ -1,0 +1,247 @@
+{
+  "name": "05 - Weekly Expense Report",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 7 * * 1"
+            }
+          ]
+        }
+      },
+      "id": "28d07702-7712-423a-902a-1144ac9ee6c1",
+      "name": "Weekly Trigger (Mon 07:00)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const now = new Date();\nconst dayOfWeek = now.getDay(); // 0=Sun,1=Mon,...\nconst daysSinceMonday = (dayOfWeek + 6) % 7;\nconst thisMonday = new Date(now);\nthisMonday.setDate(now.getDate() - daysSinceMonday);\nthisMonday.setHours(0, 0, 0, 0);\n\nconst lastMonday = new Date(thisMonday);\nlastMonday.setDate(thisMonday.getDate() - 7);\nconst lastSunday = new Date(thisMonday);\nlastSunday.setDate(thisMonday.getDate() - 1);\n\nconst fmt = (d) => d.toISOString().slice(0, 10);\n\nreturn [{ json: { week_start: fmt(lastMonday), week_end: fmt(lastSunday) } }];"
+      },
+      "id": "cdb53221-40ee-4bf1-8a0c-be3be4e27b11",
+      "name": "Compute Week Range",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT $1::date AS week_start, $2::date AS week_end,\n       COALESCE(SUM(amount) FILTER (WHERE type = 'expense'), 0) AS total_expense,\n       COALESCE(SUM(amount) FILTER (WHERE type = 'income'), 0) AS total_income\nFROM accounting_transactions\nWHERE transaction_date BETWEEN $1 AND $2;",
+        "options": {
+          "queryReplacement": "={{ [$json.week_start, $json.week_end] }}"
+        }
+      },
+      "id": "633083df-2c7b-4fd1-9ce9-a5339603f715",
+      "name": "Get Expense/Income Totals",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        440,
+        -100
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "1",
+          "name": "Postgres - Company Ops"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT COALESCE((\n  SELECT SUM(pi.net_salary)\n  FROM payroll_items pi\n  WHERE pi.payroll_run_id = (SELECT id FROM payroll_runs ORDER BY period_year DESC, period_month DESC LIMIT 1)\n), 0) / 4.33 AS weekly_payroll_cost;",
+        "options": {}
+      },
+      "id": "6313726a-ed7d-4524-a523-0a3a31cc6272",
+      "name": "Get Payroll Cost",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        440,
+        100
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "1",
+          "name": "Postgres - Company Ops"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "numberInputs": 2,
+        "options": {},
+        "combineBy": "combineByPosition"
+      },
+      "id": "73de1daf-e34c-4afd-927c-76b350d96901",
+      "name": "Combine Results",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        660,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "const j = $input.first().json;\nconst totalExpense = Number(j.total_expense);\nconst totalIncome = Number(j.total_income);\nconst payrollCost = Number(j.weekly_payroll_cost);\nconst netCashflow = totalIncome - totalExpense - payrollCost;\n\nconst fmtVnd = (n) => Math.round(n).toLocaleString('vi-VN') + ' đ';\n\nconst message = '📅 Báo cáo chi phí tuần ' + j.week_start + ' - ' + j.week_end + '\\n' +\n  '💚 Thu: ' + fmtVnd(totalIncome) + '\\n' +\n  '🔴 Chi hoạt động: ' + fmtVnd(totalExpense) + '\\n' +\n  '👥 Chi lương (ước tính): ' + fmtVnd(payrollCost) + '\\n' +\n  '📈 Chênh lệch: ' + fmtVnd(netCashflow);\n\nreturn [{\n  json: {\n    week_start: j.week_start,\n    week_end: j.week_end,\n    total_expense: totalExpense,\n    total_income: totalIncome,\n    total_payroll_cost: Math.round(payrollCost),\n    message,\n  },\n}];"
+      },
+      "id": "92f63048-a88c-4f41-b74f-8b4102cda76d",
+      "name": "Build Report",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO weekly_reports (week_start, week_end, total_expense, total_income, total_payroll_cost)\nVALUES ($1, $2, $3, $4, $5)\nON CONFLICT (week_start, week_end) DO UPDATE SET\n  total_expense = EXCLUDED.total_expense,\n  total_income = EXCLUDED.total_income,\n  total_payroll_cost = EXCLUDED.total_payroll_cost,\n  generated_at = now()\nRETURNING id;",
+        "options": {
+          "queryReplacement": "={{ [$json.week_start, $json.week_end, $json.total_expense, $json.total_income, $json.total_payroll_cost] }}"
+        }
+      },
+      "id": "6e38da85-0179-4085-b80f-07ffe137589e",
+      "name": "Save Weekly Report",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        1100,
+        -80
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "1",
+          "name": "Postgres - Company Ops"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $env.TELEGRAM_MANAGER_CHAT_ID }}",
+        "text": "={{ $json.message }}",
+        "additionalFields": {
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "ef34122a-d18c-4d13-9ab1-5a9833c3a6cd",
+      "name": "Send Weekly Report",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1100,
+        80
+      ],
+      "credentials": {
+        "telegramApi": {
+          "id": "2",
+          "name": "Telegram - Company Ops Bot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Weekly Trigger (Mon 07:00)": {
+      "main": [
+        [
+          {
+            "node": "Compute Week Range",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute Week Range": {
+      "main": [
+        [
+          {
+            "node": "Get Expense/Income Totals",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Payroll Cost",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Expense/Income Totals": {
+      "main": [
+        [
+          {
+            "node": "Combine Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Payroll Cost": {
+      "main": [
+        [
+          {
+            "node": "Combine Results",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Combine Results": {
+      "main": [
+        [
+          {
+            "node": "Build Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Report": {
+      "main": [
+        [
+          {
+            "node": "Save Weekly Report",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send Weekly Report",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [],
+  "meta": {
+    "instanceId": "company-ops"
+  }
+}
