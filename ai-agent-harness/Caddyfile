@@ -1,0 +1,11 @@
+# Reverse proxy for the harness. Replace {$N8N_HOST} / {$DOMAIN} in .env
+# with real (sub)domains pointed at this server before going live — Caddy
+# will provision HTTPS certificates for them automatically.
+
+{$N8N_HOST} {
+	reverse_proxy n8n:5678
+}
+
+api.{$DOMAIN} {
+	reverse_proxy orchestrator:8000
+}
